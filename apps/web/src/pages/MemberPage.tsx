@@ -1,7 +1,8 @@
 import { useParams } from "react-router";
-import type { MemberPage as MemberPageData } from "@babki/shared";
+import type { MemberPage as MemberPageData, TransferRef } from "@babki/shared";
 import { ApiError } from "../api/client";
 import { useMemberPage } from "../api/expenses";
+import { useConfirmLink, useReportPaidLink } from "../api/transfers";
 import { AppShell } from "../components/AppShell";
 import { FlowerRow, Sprig } from "../components/decor/Flowers";
 import { Money } from "../components/Money";
@@ -39,12 +40,13 @@ export function MemberPage() {
 
   return (
     <AppShell title={uk.member.hello} accent={page.data.member.name} subtitle={page.data.ledger.name}>
-      <Content data={page.data} />
+      <Content data={page.data} token={token} />
     </AppShell>
   );
 }
 
-function Content({ data }: { data: MemberPageData }) {
+function Content({ data, token }: { data: MemberPageData; token: string }) {
+  const myId = data.member.id;
   return (
     <>
       <div className="md:grid md:grid-cols-2 md:items-start md:gap-10">
@@ -57,7 +59,7 @@ function Content({ data }: { data: MemberPageData }) {
           ) : (
             <ul className="mt-3 space-y-3">
               {data.youPay.map((transfer) => (
-                <PayCard key={transfer.toMemberId} transfer={transfer} />
+                <PayCard key={transfer.toMemberId} transfer={transfer} token={token} myId={myId} />
               ))}
             </ul>
           )}
@@ -68,19 +70,11 @@ function Content({ data }: { data: MemberPageData }) {
               {uk.member.nothingToReceive}
             </Card>
           ) : (
-            <Card className="mt-3 py-1" tone="leaf">
-              <ul className="divide-y-2 divide-dashed divide-leaf-soft">
-                {data.youReceive.map((transfer) => (
-                  <li key={transfer.fromMemberId} className="flex items-center justify-between gap-3 py-3">
-                    <span className="min-w-0 truncate">
-                      <span className="text-ink-soft">{uk.member.from} </span>
-                      <span className="font-bold">{transfer.fromName}</span>
-                    </span>
-                    <Money kopecks={transfer.amountKopecks} className="font-extrabold text-leaf-deep" />
-                  </li>
-                ))}
-              </ul>
-            </Card>
+            <ul className="mt-3 space-y-3">
+              {data.youReceive.map((transfer) => (
+                <ReceiveCard key={transfer.fromMemberId} transfer={transfer} token={token} myId={myId} />
+              ))}
+            </ul>
           )}
         </div>
         <div className="mt-9 md:mt-0">
@@ -123,8 +117,20 @@ function Content({ data }: { data: MemberPageData }) {
   );
 }
 
-function PayCard({ transfer }: { transfer: MemberPageData["youPay"][number] }) {
+// US-054: the payer reports their own outgoing transfer as paid from their link (EP-19).
+function PayCard({
+  transfer,
+  token,
+  myId,
+}: {
+  transfer: MemberPageData["youPay"][number];
+  token: string;
+  myId: string;
+}) {
   const { copied, copy } = useCopy();
+  const report = useReportPaidLink(token);
+  const ref: TransferRef = { fromMemberId: myId, toMemberId: transfer.toMemberId, amountKopecks: transfer.amountKopecks };
+
   return (
     <li className="rounded-[28px] border-2 border-pink-soft bg-paper p-4">
       <div className="flex items-center justify-between gap-3">
@@ -147,9 +153,52 @@ function PayCard({ transfer }: { transfer: MemberPageData["youPay"][number] }) {
           {uk.member.noDetails}
         </p>
       )}
-      {transfer.state !== "OPEN" ? (
-        <p className="mt-2 text-xs font-semibold text-ink-soft">{uk.transferState[transfer.state]}</p>
+
+      {transfer.state === "OPEN" ? (
+        <Button variant="primary" className="mt-3 w-full" disabled={report.isPending} onClick={() => report.mutate(ref)}>
+          {uk.member.markPaid}
+        </Button>
+      ) : transfer.state === "REPORTED_PAID" ? (
+        <p className="mt-3 text-xs font-semibold text-sun-deep">{uk.member.reportedHint}</p>
+      ) : (
+        <p className="mt-3 text-xs font-semibold text-leaf-deep">{uk.member.confirmedHint}</p>
+      )}
+      {report.error ? <FormError error={report.error} className="mt-2" /> : null}
+    </li>
+  );
+}
+
+// US-058: the receiver confirms their own incoming transfer from their link (EP-20).
+function ReceiveCard({
+  transfer,
+  token,
+  myId,
+}: {
+  transfer: MemberPageData["youReceive"][number];
+  token: string;
+  myId: string;
+}) {
+  const confirm = useConfirmLink(token);
+  const ref: TransferRef = { fromMemberId: transfer.fromMemberId, toMemberId: myId, amountKopecks: transfer.amountKopecks };
+
+  return (
+    <li className="rounded-[28px] border-2 border-leaf-soft bg-paper p-4">
+      <div className="flex items-center justify-between gap-3">
+        <span className="min-w-0 truncate">
+          <span className="text-ink-soft">{uk.member.from} </span>
+          <span className="text-lg font-bold">{transfer.fromName}</span>
+        </span>
+        <Money kopecks={transfer.amountKopecks} className="text-xl font-extrabold text-leaf-deep" />
+      </div>
+
+      {transfer.state === "REPORTED_PAID" ? (
+        <Button variant="primary" className="mt-3 w-full" disabled={confirm.isPending} onClick={() => confirm.mutate(ref)}>
+          {uk.member.confirmReceived}
+        </Button>
+      ) : transfer.state === "CONFIRMED" ? (
+        <p className="mt-3 text-xs font-semibold text-leaf-deep">{uk.member.confirmedHint}</p>
       ) : null}
+      {confirm.error ? <FormError error={confirm.error} className="mt-2" /> : null}
     </li>
   );
 }

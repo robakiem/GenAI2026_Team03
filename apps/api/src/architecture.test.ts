@@ -12,7 +12,9 @@ function sources(dir: string): string[] {
     const path = join(dir, name);
     if (name === "generated" || name === "node_modules" || name === "dist") return [];
     if (statSync(join(root, path)).isDirectory()) return sources(path);
-    return /\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
+    // Normalise to forward slashes so the path-based filters below (… /test/ …, i18n/uk.ts) work on
+    // Windows too, where node:path builds back-slashed paths (CLAUDE.md §5: macOS and Windows).
+    return /\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path.split("\\").join("/")] : [];
   });
 }
 const read = (path: string) => readFileSync(join(root, path), "utf8");

@@ -1,10 +1,11 @@
 import { Router } from "express";
 import type { RequestHandler } from "express";
-import { addMemberSchema, createLedgerSchema, paymentDetailsSchema } from "@babki/shared";
+import { addMemberSchema, createLedgerSchema, paymentDetailsSchema, transferRefSchema } from "@babki/shared";
 import type { ServiceContext } from "../context";
 import { currentAccount } from "../middleware";
 import * as ledgerService from "../services/ledger.service";
 import * as memberService from "../services/member.service";
+import * as transferService from "../services/transfer.service";
 import { parseBody } from "../validation";
 import { expenseRouter } from "./expense.routes";
 
@@ -52,6 +53,26 @@ export function ledgerRouter(ctx: ServiceContext, requireCoordinator: RequestHan
         paymentDetails: body.paymentDetails,
       }),
     );
+  });
+
+  // EP-15 (US-054): the Coordinator reports a transfer as paid on behalf of the payer.
+  router.post("/:ledgerId/transfers/report-paid", async (req, res) => {
+    const account = currentAccount(res);
+    const ref = parseBody(transferRefSchema, req.body);
+    res.json(await transferService.reportPaidByCoordinator(ctx, { accountId: account.id, ledgerId: req.params.ledgerId, ref }));
+  });
+
+  // EP-16 (US-058): the Coordinator confirms a transfer they themselves receive.
+  router.post("/:ledgerId/transfers/confirm", async (req, res) => {
+    const account = currentAccount(res);
+    const ref = parseBody(transferRefSchema, req.body);
+    res.json(await transferService.confirmByCoordinator(ctx, { accountId: account.id, ledgerId: req.params.ledgerId, ref }));
+  });
+
+  // EP-17 (US-063): close the trip.
+  router.post("/:ledgerId/close", async (req, res) => {
+    const account = currentAccount(res);
+    res.json(await ledgerService.closeLedger(ctx, { accountId: account.id, ledgerId: req.params.ledgerId }));
   });
 
   router.use("/:ledgerId", expenseRouter(ctx));

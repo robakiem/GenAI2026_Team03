@@ -15,6 +15,8 @@ import {
   memberCreatedSchema,
   memberPageSchema,
   settlementSchema,
+  transferActionResponseSchema,
+  closeResponseSchema,
 } from "@babki/shared";
 import { createApp } from "./app";
 import { createTestDb, type TestDb } from "./test/db";
@@ -132,6 +134,46 @@ describe("Success responses match the contract exactly", () => {
     expect(typeof settlement.transfers[0].amountKopecks).toBe("number"); // BigInt never reaches JSON (CD-14)
   });
 
+  it("EP-15, EP-16, EP-17: the Coordinator reports, confirms and closes (US-054, US-058, US-063)", async () => {
+    const t = await trip("contract-f@example.com");
+    await t.agent.post(`/api/ledgers/${t.ledgerId}/expenses`).send(t.lunch);
+    const ref = { fromMemberId: t.max.id, toMemberId: t.olia.id, amountKopecks: 10_000 };
+
+    // The first report saves the whole proposed list as OPEN and moves this one (A-06).
+    const report = await t.agent.post(`/api/ledgers/${t.ledgerId}/transfers/report-paid`).send(ref);
+    expect(report.status).toBe(200);
+    const reported = exact(transferActionResponseSchema, report.body);
+    expect(reported.changed).toBe(true);
+    expect(reported.transfer).toMatchObject({ state: "REPORTED_PAID", reportedVia: "COORDINATOR" });
+    // A repeat is a repeat, not a conflict (CD-05).
+    const again = await t.agent.post(`/api/ledgers/${t.ledgerId}/transfers/report-paid`).send(ref);
+    expect(exact(transferActionResponseSchema, again.body).changed).toBe(false);
+
+    // Olia is the receiver, so she may confirm (EP-16).
+    const confirm = await t.agent.post(`/api/ledgers/${t.ledgerId}/transfers/confirm`).send(ref);
+    expect(exact(transferActionResponseSchema, confirm.body).transfer).toMatchObject({ state: "CONFIRMED", confirmedVia: "COORDINATOR" });
+
+    const closed = await t.agent.post(`/api/ledgers/${t.ledgerId}/close`).send();
+    const close = exact(closeResponseSchema, closed.body);
+    expect(close.changed).toBe(true);
+    expect(close.ledger.state).toBe("CLOSED");
+    // Closing is idempotent (contracts 2.5).
+    expect(exact(closeResponseSchema, (await t.agent.post(`/api/ledgers/${t.ledgerId}/close`).send()).body).changed).toBe(false);
+  });
+
+  it("EP-19, EP-20: a member reports and the receiver confirms from their links (US-054, US-058)", async () => {
+    const t = await trip("contract-g@example.com");
+    await t.agent.post(`/api/ledgers/${t.ledgerId}/expenses`).send(t.lunch);
+    const ref = { fromMemberId: t.max.id, toMemberId: t.olia.id, amountKopecks: 10_000 };
+
+    const report = await request(app).post(`/api/links/${t.max.linkToken}/report-paid`).send(ref);
+    expect(report.status).toBe(200);
+    expect(exact(transferActionResponseSchema, report.body).transfer).toMatchObject({ state: "REPORTED_PAID", reportedVia: "PAYER_LINK" });
+
+    const confirm = await request(app).post(`/api/links/${t.olia.linkToken}/confirm`).send(ref);
+    expect(exact(transferActionResponseSchema, confirm.body).transfer).toMatchObject({ state: "CONFIRMED", confirmedVia: "RECEIVER_LINK" });
+  });
+
   it("EP-01: health", async () => {
     const res = await request(app).get("/api/health");
     exact(healthResponseSchema, res.body);
@@ -210,6 +252,32 @@ describe("Every error code answers with the status of the catalogue (contracts 3
     await db.prisma.ledger.update({ where: { id: t.ledgerId }, data: { closedAt: new Date() } });
     return t.agent.post(`/api/ledgers/${t.ledgerId}/expenses`).send(t.lunch);
   });
+  reachable("STALE_TRANSFER", async () => {
+    const t = await trip("e-stale@example.com");
+    await t.agent.post(`/api/ledgers/${t.ledgerId}/expenses`).send(t.lunch);
+    // The pair exists but the amount the client sent no longer matches (contracts 2.3).
+    return t.agent.post(`/api/ledgers/${t.ledgerId}/transfers/report-paid`).send({ fromMemberId: t.max.id, toMemberId: t.olia.id, amountKopecks: 99_999 });
+  });
+  reachable("INVALID_STATE", async () => {
+    const t = await trip("e-invalid@example.com");
+    await t.agent.post(`/api/ledgers/${t.ledgerId}/expenses`).send(t.lunch);
+    // Confirming a still-open transfer is refused and writes nothing (CD-06).
+    return t.agent.post(`/api/ledgers/${t.ledgerId}/transfers/confirm`).send({ fromMemberId: t.max.id, toMemberId: t.olia.id, amountKopecks: 10_000 });
+  });
+  reachable("NOT_THE_RECEIVER", async () => {
+    const t = await trip("e-receiver@example.com");
+    // Max pays, shared by Olia and Max → a transfer Olia → Max. Olia (the Coordinator) is not its receiver.
+    await t.agent
+      .post(`/api/ledgers/${t.ledgerId}/expenses`)
+      .send({ title: "X", amountKopecks: 10_000, payerId: t.max.id, split: { mode: "EQUAL", participantIds: [t.olia.id, t.max.id] } });
+    return t.agent.post(`/api/ledgers/${t.ledgerId}/transfers/confirm`).send({ fromMemberId: t.olia.id, toMemberId: t.max.id, amountKopecks: 5_000 });
+  });
+  reachable("NOT_THE_PAYER", async () => {
+    const t = await trip("e-payer@example.com");
+    await t.agent.post(`/api/ledgers/${t.ledgerId}/expenses`).send(t.lunch);
+    // Max's link cannot report a transfer whose payer is Iryna (BR-33).
+    return request(app).post(`/api/links/${t.max.linkToken}/report-paid`).send({ fromMemberId: t.iryna.id, toMemberId: t.olia.id, amountKopecks: 10_000 });
+  });
   reachable("DB_UNAVAILABLE", async () =>
     request(createApp({ prisma: db.prisma, pingDatabase: () => Promise.reject(new Error("down")) })).get("/api/health"),
   );
@@ -221,9 +289,8 @@ describe("Every error code answers with the status of the catalogue (contracts 3
       .set("Cookie", "babki_session=anything");
   });
 
-  // Codes of the transfer-marking endpoints (EP-15 … EP-20) are in the catalogue but cannot be
-  // reached yet; when those endpoints are built, add their triggers and shrink this list.
-  const notYetReachable: ErrorCode[] = ["NOT_THE_PAYER", "NOT_THE_RECEIVER", "INVALID_STATE", "STALE_TRANSFER"];
+  // Every catalogue code is now reachable: EP-15 … EP-20 (the transfer-marking endpoints) are built.
+  const notYetReachable: ErrorCode[] = [];
 
   it("every code in the catalogue is either triggered below or explicitly listed as not yet reachable", () => {
     const covered = Object.keys(triggers) as ErrorCode[];

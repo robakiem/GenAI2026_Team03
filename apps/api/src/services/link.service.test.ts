@@ -38,7 +38,7 @@ describe("LinkService: member page (US-009, US-030, US-050, EP-18)", () => {
     await setDetails(trip.olia, OLIA_DETAILS);
     expect(await linkService.getMemberPage(ctx(), trip.tokens.max)).toEqual({
       ledger: { name: "Carpathians", state: "ACTIVE", fullySettled: false },
-      member: { name: "Max" },
+      member: { id: trip.max, name: "Max" },
       youPay: [
         {
           toMemberId: trip.olia,

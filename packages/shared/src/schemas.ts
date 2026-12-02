@@ -193,11 +193,32 @@ export const settlementSchema = z.object({
 });
 export type Settlement = z.infer<typeof settlementSchema>;
 
+// ---- Transfer actions (EP-15, EP-16, EP-19, EP-20, contracts 2.3) ----
+
+// A transfer is addressed by its natural key, not an id: the two parties and the amount the client
+// saw. A mismatch means the list changed in the meantime → STALE_TRANSFER (contracts 2.3, CD-04).
+export const transferRefSchema = z.object({
+  fromMemberId: idSchema,
+  toMemberId: idSchema,
+  amountKopecks: z.number().int().positive(),
+});
+export type TransferRef = z.infer<typeof transferRefSchema>;
+
+// `changed` is false when a repeat did not move the state (a late double click, CD-05).
+export const transferActionResponseSchema = z.object({ transfer: transferSchema, changed: z.boolean() });
+export type TransferActionResponse = z.infer<typeof transferActionResponseSchema>;
+
+// EP-17: closing is idempotent; a repeat answers `changed: false` (contracts 2.5).
+export const closeResponseSchema = z.object({ ledger: ledgerSchema, changed: z.boolean() });
+export type CloseResponse = z.infer<typeof closeResponseSchema>;
+
 // ---- Member page (EP-18, contracts 2.4) ----
 
 export const memberPageSchema = z.object({
   ledger: z.object({ name: z.string(), state: ledgerStateSchema, fullySettled: z.boolean() }),
-  member: z.object({ name: z.string() }),
+  // `id` is the viewer's own member id, needed to build the EP-19/EP-20 request body from their own
+  // link. It reveals nothing about other members (BR-40). Adaptation beyond contracts 2.4.
+  member: z.object({ id: z.string(), name: z.string() }),
   youPay: z.array(
     z.object({
       toMemberId: z.string(),

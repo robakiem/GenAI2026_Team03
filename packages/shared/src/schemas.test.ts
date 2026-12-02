@@ -12,6 +12,7 @@ import {
   signInSchema,
   signUpSchema,
   toMemberNameKey,
+  transferRefSchema,
 } from "./schemas";
 import { validateInput, zodErrorToDetails } from "./validation";
 
@@ -220,5 +221,20 @@ describe("Error catalogue (contracts 3.3)", () => {
   it("the health response is exactly ok/babki-api/ok", () => {
     expect(healthResponseSchema.safeParse({ status: "ok", service: "babki-api", db: "ok" }).success).toBe(true);
     expect(healthResponseSchema.safeParse({ status: "ok", service: "other", db: "ok" }).success).toBe(false);
+  });
+});
+
+describe("transferRefSchema (EP-15, EP-16, EP-19, EP-20)", () => {
+  const base = { fromMemberId: "m1", toMemberId: "m2", amountKopecks: 36_213 };
+
+  it("accepts a payer, a receiver and a positive integer amount", () => {
+    expect(transferRefSchema.safeParse(base).success).toBe(true);
+  });
+
+  it("refuses a missing party, a zero or non-integer amount", () => {
+    expect(transferRefSchema.safeParse({ ...base, fromMemberId: "" }).success).toBe(false);
+    expect(transferRefSchema.safeParse({ ...base, toMemberId: undefined }).success).toBe(false);
+    expect(transferRefSchema.safeParse({ ...base, amountKopecks: 0 }).success).toBe(false);
+    expect(transferRefSchema.safeParse({ ...base, amountKopecks: 1.5 }).success).toBe(false);
   });
 });

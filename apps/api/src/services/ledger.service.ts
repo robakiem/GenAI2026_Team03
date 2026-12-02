@@ -1,10 +1,11 @@
 import { toMemberNameKey } from "@babki/shared";
-import type { LedgersList, LedgerWithMembers } from "@babki/shared";
+import type { CloseResponse, LedgersList, LedgerWithMembers } from "@babki/shared";
 import type { ServiceContext } from "../context";
 import * as ledgers from "../data/ledgers";
 import * as members from "../data/members";
 import * as transfers from "../data/transfers";
 import { AppError } from "../errors";
+import { findOwnLedger } from "./guards";
 import { toLedgerDto, toMemberDto } from "./mappers";
 import { newLinkToken } from "./tokens";
 
@@ -53,4 +54,17 @@ export async function getLedger(
     transfers.ledgerIdsWithTransfers(ctx.prisma, [input.ledgerId]),
   ]);
   return { ledger: toLedgerDto(ledger, withTransfers.has(ledger.id)), members: memberRows.map(toMemberDto) };
+}
+
+// EP-17 (US-063): close the trip. Idempotent — a repeat answers changed:false and nothing moves.
+// Closing never forces "fully settled"; that is read from the settlement (BR-46).
+export async function closeLedger(ctx: ServiceContext, input: { accountId: string; ledgerId: string }): Promise<CloseResponse> {
+  await findOwnLedger(ctx.prisma, input.accountId, input.ledgerId);
+  const changed = (await ledgers.closeLedgerIfOpen(ctx.prisma, input.ledgerId)) > 0;
+  const [fresh, withTransfers] = await Promise.all([
+    ledgers.findLedgerByIdAndCoordinator(ctx.prisma, input.ledgerId, input.accountId),
+    transfers.ledgerIdsWithTransfers(ctx.prisma, [input.ledgerId]),
+  ]);
+  if (!fresh) throw new AppError("LEDGER_NOT_FOUND", "Ledger not found.");
+  return { ledger: toLedgerDto(fresh, withTransfers.has(fresh.id)), changed };
 }

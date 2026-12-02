@@ -306,10 +306,54 @@ describe("Who pays whom (US-044, US-048)", () => {
     expect(await screen.findByText(uk.settlement.noTransfers)).toBeInTheDocument();
   });
 
-  it("a saved list shows the state of each transfer", async () => {
+  it("a saved list groups transfers by state and offers the Coordinator the right action (US-060-b)", async () => {
     mount({ ...settlement, source: "SAVED", transfers: settlement.transfers.map((t, i) => ({ ...t, id: `T${i}`, state: i === 0 ? "REPORTED_PAID" : "OPEN" })) });
-    expect(await screen.findByText(uk.transferState.REPORTED_PAID)).toBeInTheDocument();
-    expect(screen.getAllByText(uk.transferState.OPEN)).toHaveLength(2);
+    expect(await screen.findByText(uk.settlement.openGroupTitle)).toBeInTheDocument();
+    expect(screen.getByText(uk.settlement.reportedGroupTitle)).toBeInTheDocument();
+    // Two OPEN transfers → two "mark paid"; the reported one is received by the Coordinator → confirm.
+    expect(screen.getAllByRole("button", { name: uk.settlement.markPaid })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: uk.settlement.confirmReceived })).toBeInTheDocument();
+  });
+
+  it("the Coordinator reports a transfer as paid on behalf of the payer (US-054, EP-15)", async () => {
+    const saved = { ...settlement, source: "SAVED", transfers: settlement.transfers.map((t) => ({ ...t, id: `T-${t.fromMemberId}`, state: "OPEN" })) };
+    const api = fakeApi({
+      "GET /api/ledgers/L1": { status: 200, body: ledgerBody() },
+      "GET /api/ledgers/L1/settlement": { status: 200, body: saved },
+      "POST /api/ledgers/L1/transfers/report-paid": { status: 200, body: { transfer: { ...saved.transfers[0], state: "REPORTED_PAID" }, changed: true } },
+    });
+    renderAt("/ledgers/L1/transfers", "/ledgers/:ledgerId/transfers", <SettlementPage />);
+    const buttons = await screen.findAllByRole("button", { name: uk.settlement.markPaid });
+    await userEvent.click(buttons[0]);
+    await waitFor(() => expect(api.sent("POST").length).toBe(1));
+    expect(api.sent("POST")[0].path).toBe("/api/ledgers/L1/transfers/report-paid");
+    expect(api.sent("POST")[0].body).toEqual({ fromMemberId: "max", toMemberId: "olia", amountKopecks: 36_213 });
+  });
+
+  it("closing the trip takes a confirm step, then sends the close (US-063, EP-17)", async () => {
+    const api = fakeApi({
+      "GET /api/ledgers/L1": { status: 200, body: ledgerBody() },
+      "GET /api/ledgers/L1/settlement": { status: 200, body: settlement },
+      "POST /api/ledgers/L1/close": { status: 200, body: { ledger: { ...ledgerBody().ledger, state: "CLOSED", closedAt: iso }, changed: true } },
+    });
+    renderAt("/ledgers/L1/transfers", "/ledgers/:ledgerId/transfers", <SettlementPage />);
+    await userEvent.click(await screen.findByRole("button", { name: uk.settlement.closeTrip }));
+    expect(screen.getByText(uk.settlement.closeConfirm)).toBeInTheDocument();
+    const closeButtons = screen.getAllByRole("button", { name: uk.settlement.closeTrip });
+    await userEvent.click(closeButtons[closeButtons.length - 1]);
+    await waitFor(() => expect(api.sent("POST").length).toBe(1));
+    expect(api.sent("POST")[0].path).toBe("/api/ledgers/L1/close");
+  });
+
+  it("a closed, all-confirmed ledger shows 'fully settled' (BR-46, US-063)", async () => {
+    mount({
+      ...settlement,
+      source: "SAVED",
+      ledgerState: "CLOSED",
+      fullySettled: true,
+      transfers: settlement.transfers.map((t, i) => ({ ...t, id: `T${i}`, state: "CONFIRMED" })),
+    });
+    expect(await screen.findByText(uk.settlement.fullySettled)).toBeInTheDocument();
   });
 
   it("a load failure is a Ukrainian message, not a blank page", async () => {
@@ -322,7 +366,7 @@ describe("Who pays whom (US-044, US-048)", () => {
 describe("A friend's page (US-009, US-030, BR-39 … BR-41)", () => {
   const page = {
     ledger: { name: "Carpathians", state: "ACTIVE", fullySettled: false },
-    member: { name: "Max" },
+    member: { id: "max", name: "Max" },
     youPay: [{ toMemberId: "olia", toName: "Olia", amountKopecks: 36_213, state: "OPEN", reportedVia: null, paymentDetails: "Card 0000 0000 0000 0001" }],
     youReceive: [],
     breakdown: {
@@ -348,11 +392,15 @@ describe("A friend's page (US-009, US-030, BR-39 … BR-41)", () => {
     expect(screen.getByText(uk.member.nothingToReceive)).toBeInTheDocument();
   });
 
-  it("has nothing that changes data: no form, no input and no submit button", async () => {
+  it("may only report paid or confirm — never edits expenses, members or closes (US-054, US-058, BR-39)", async () => {
     mount({ status: 200, body: page });
     await screen.findByText("Max");
+    // No form, input or free-text field: the link cannot add or edit expenses, members or details.
     expect(document.querySelector("form, input, textarea, select")).toBeNull();
-    expect(screen.queryAllByRole("button").every((b) => /Скопіювати|Тема|Копіювати|theme/i.test(b.textContent ?? b.getAttribute("aria-label") ?? ""))).toBe(true);
+    // The one allowed outgoing action is offered; no add / edit / delete / close control exists.
+    expect(screen.getByRole("button", { name: uk.member.markPaid })).toBeInTheDocument();
+    const labels = screen.queryAllByRole("button").map((b) => b.textContent ?? b.getAttribute("aria-label") ?? "");
+    expect(labels.some((l) => /закрит|додат|редагув|видал/i.test(l))).toBe(false);
   });
 
   it("when the payer has no details of the receiver, it says to ask the Coordinator", async () => {
@@ -367,6 +415,35 @@ describe("A friend's page (US-009, US-030, BR-39 … BR-41)", () => {
     });
     expect(await screen.findByText(uk.member.noExpenses)).toBeInTheDocument();
     expect(screen.getByText(uk.member.nothingToPay)).toBeInTheDocument();
+  });
+
+  it("the payer reports their own outgoing transfer from the link (US-054, EP-19)", async () => {
+    const api = fakeApi({
+      "GET /api/links/tok": { status: 200, body: page },
+      "POST /api/links/tok/report-paid": { status: 200, body: { transfer: { id: "T1", ...page.youPay[0], state: "REPORTED_PAID" }, changed: true } },
+    });
+    renderAt("/l/tok", "/l/:token", <MemberPage />);
+    await userEvent.click(await screen.findByRole("button", { name: uk.member.markPaid }));
+    await waitFor(() => expect(api.sent("POST").length).toBe(1));
+    expect(api.sent("POST")[0].path).toBe("/api/links/tok/report-paid");
+    expect(api.sent("POST")[0].body).toEqual({ fromMemberId: "max", toMemberId: "olia", amountKopecks: 36_213 });
+  });
+
+  it("the receiver confirms their own incoming transfer from the link (US-058, EP-20)", async () => {
+    const incoming = {
+      ...page,
+      youPay: [],
+      youReceive: [{ fromMemberId: "iryna", fromName: "Iryna", amountKopecks: 50_000, state: "REPORTED_PAID", reportedVia: "PAYER_LINK" }],
+    };
+    const api = fakeApi({
+      "GET /api/links/tok": { status: 200, body: incoming },
+      "POST /api/links/tok/confirm": { status: 200, body: { transfer: { id: "T1", fromMemberId: "iryna", toMemberId: "max", amountKopecks: 50_000, state: "CONFIRMED", reportedVia: "PAYER_LINK", reportedAt: iso, confirmedVia: "RECEIVER_LINK", confirmedAt: iso }, changed: true } },
+    });
+    renderAt("/l/tok", "/l/:token", <MemberPage />);
+    await userEvent.click(await screen.findByRole("button", { name: uk.member.confirmReceived }));
+    await waitFor(() => expect(api.sent("POST").length).toBe(1));
+    expect(api.sent("POST")[0].path).toBe("/api/links/tok/confirm");
+    expect(api.sent("POST")[0].body).toEqual({ fromMemberId: "iryna", toMemberId: "max", amountKopecks: 50_000 });
   });
 
   it("an unknown link gives a neutral message with no trip or member name (BR-41)", async () => {

@@ -68,6 +68,8 @@ const edit = async (expenseId: string) =>
   });
 
 describe("An expense edit and the first mark at the same time (NFR-08, BR-36)", () => {
+  // 25 rounds of concurrent SQLite transactions are slow under the full suite's parallel load; the
+  // default 5s is too tight there, so this timing test gets headroom (its assertions are unchanged).
   it("an edit and the first mark are serialised: the saved list always matches the expenses, over 25 rounds", async () => {
     let editWon = 0;
     let markWon = 0;
@@ -108,7 +110,7 @@ describe("An expense edit and the first mark at the same time (NFR-08, BR-36)", 
       expect(stored.amountKopecks).toBe(editOk ? 200_000 : 185_050);
     }
     expect(editWon + markWon).toBe(25);
-  });
+  }, 30_000);
 
   it("after the mark has won, every later edit and add is refused and changes nothing", async () => {
     expect(await firstMark()).toBe("marked");

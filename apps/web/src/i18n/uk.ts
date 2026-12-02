@@ -138,6 +138,22 @@ export const uk = {
     getsBack: "отримає",
     owes: "винен(-на)",
     even: "у розрахунку",
+    // Groups by transfer state (US-060-a, US-060-b).
+    openGroupTitle: "Ще не позначено",
+    reportedGroupTitle: "Позначено сплаченим",
+    confirmedGroupTitle: "Підтверджено одержувачем",
+    notConfirmedGroupTitle: "Не підтверджено",
+    everyoneReported: "Усі позначили, що сплатили. Залишилося підтвердити отримання.",
+    // Coordinator actions on a transfer (US-054, US-058).
+    markPaid: "Позначити сплаченим",
+    confirmReceived: "Підтвердити отримання",
+    awaitingReceiver: "Чекає на підтвердження одержувача",
+    reportedNote: "Платник повідомив, що сплатив. Це ще не підтверджено.",
+    // Closing the trip (US-063).
+    closeTrip: "Закрити поїздку",
+    closeConfirm: "Закрити поїздку? Після цього витрати не можна буде змінювати.",
+    reopenHint: "Поїздку закрито. Перекази ще можна позначати й підтверджувати.",
+    fullySettled: "Повністю розраховано",
   },
   transferState: {
     OPEN: "Відкритий",
@@ -168,6 +184,11 @@ export const uk = {
     notFoundTitle: "Посилання",
     notFoundAccent: "не знайдено",
     notFoundText: "Перевірте, чи посилання скопійоване повністю, або попросіть нове в Координатора.",
+    // Actions a member takes from their own link (US-054, US-058).
+    markPaid: "Я сплатив(-ла)",
+    confirmReceived: "Підтвердити отримання",
+    reportedHint: "Ви повідомили, що сплатили. Чекаємо на підтвердження одержувача.",
+    confirmedHint: "Отримання підтверджено.",
   },
   theme: {
     label: "Тема оформлення",
@@ -208,6 +229,10 @@ export const uk = {
     PERCENT_SUM_MISMATCH: (difference: string) => `Відсотки мають давати 100 %: різниця ${difference} п.`,
     SETTLEMENT_STARTED: "Розрахунок уже почався: витрати більше не можна додавати чи змінювати.",
     LEDGER_CLOSED: "Поїздку закрито: витрати лише для читання.",
+    STALE_TRANSFER: "Список переказів змінився. Оновіть сторінку й спробуйте ще раз.",
+    INVALID_STATE: "Цю дію зараз не можна виконати для цього переказу.",
+    NOT_THE_PAYER: "Лише платник може позначити цей переказ сплаченим.",
+    NOT_THE_RECEIVER: "Лише одержувач може підтвердити цей переказ.",
     UNAUTHENTICATED: "Потрібно увійти.",
     default: "Щось пішло не так. Спробуйте ще раз.",
   },

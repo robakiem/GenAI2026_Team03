@@ -58,6 +58,19 @@ async function addExpense(
   await expect(page.getByText(input.title, { exact: true })).toBeVisible();
 }
 
+// Click every button with this accessible name, one at a time. After each click the mutation
+// invalidates the ledger's data and the button's row re-renders into another state, so the count
+// drops by one; we wait for that before the next click. Used to mark/confirm all transfers at once.
+async function clickAll(page: Page, name: string) {
+  for (;;) {
+    const buttons = page.getByRole("button", { name });
+    const count = await buttons.count();
+    if (count === 0) return;
+    await buttons.first().click();
+    await expect(buttons).toHaveCount(count - 1);
+  }
+}
+
 test.describe.configure({ mode: "serial" });
 test.use({ viewport: { width: 360, height: 800 } });
 
@@ -225,4 +238,43 @@ test("after editing an expense the settlement and the friends' pages change at o
   expect(await bodyText(iryna)).toContain("1912.62 ₴");
   expect(await bodyText(iryna)).not.toContain("1932.62 ₴");
   await iryna.context().close();
+});
+
+// US-054 / US-058 / US-063 end to end in a real browser (requirements 4.4): Max reports from his own
+// link (EP-19, the first mark that freezes the list), Olia marks the other two on their behalf
+// (EP-15) and confirms all three as the receiver (EP-16), then closes the trip (EP-17) and sees it
+// "fully settled" (BR-46). Babki never says a payment was "received" or "verified" (BR-47).
+test("Max reports from his link, Olia confirms the rest and closes the trip → fully settled", async ({ page, browser }) => {
+  // Max opens his personal link in a browser that never signed in and marks that he paid (EP-19).
+  const max = await anonymous(browser);
+  await max.goto(links.Max);
+  await max.getByRole("button", { name: uk.member.markPaid }).click();
+  await expect(max.getByText(uk.member.reportedHint)).toBeVisible();
+  await max.context().close();
+
+  // Olia opens the settlement: the list is now saved and grouped, Max already under "reported paid",
+  // the other two still open.
+  await signIn(page);
+  await page.goto(`${ledgerUrl}/transfers`);
+  await expect(page.getByRole("heading", { name: uk.settlement.reportedGroupTitle })).toBeVisible();
+  await expect(page.getByRole("button", { name: uk.settlement.markPaid })).toHaveCount(2);
+
+  // She marks the remaining two on their behalf (EP-15), then confirms all three as the receiver (EP-16).
+  await clickAll(page, uk.settlement.markPaid);
+  await expect(page.getByRole("button", { name: uk.settlement.confirmReceived })).toHaveCount(3);
+  await clickAll(page, uk.settlement.confirmReceived);
+  await expect(page.getByRole("button", { name: uk.settlement.markPaid })).toHaveCount(0);
+
+  // She closes the trip (EP-17): a two-step confirm, not a browser dialog.
+  await page.getByRole("button", { name: uk.settlement.closeTrip }).click();
+  await expect(page.getByText(uk.settlement.closeConfirm)).toBeVisible();
+  await page.getByRole("button", { name: uk.settlement.closeTrip }).click();
+
+  // The trip is closed and fully settled; the close action is gone.
+  await expect(page.getByText(uk.settlement.fullySettled)).toBeVisible();
+  await expect(page.getByText(uk.state.CLOSED, { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: uk.settlement.closeTrip })).toHaveCount(0);
+  // Babki shows the receiver's confirmation, never claims a bank payment was verified (BR-47).
+  expect(await bodyText(page)).not.toMatch(/підтверджено банк|перевірено|оплачено через/i);
+  await noHorizontalScroll(page, "fully settled");
 });
