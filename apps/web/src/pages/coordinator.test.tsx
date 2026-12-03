@@ -341,12 +341,12 @@ describe("Shell pieces", () => {
     vi.restoreAllMocks();
   });
 
-  it("the home page offers sign-up, sign-in and the demo navigation", async () => {
+  it("the home page offers sign-up and sign-in without the demo navigation", async () => {
     fakeApi({ "GET /api/health": { status: 200, body: { status: "ok", service: "babki-api", db: "ok" } } });
     renderAt("/", "/", <HomePage />);
     expect(screen.getByRole("link", { name: uk.auth.signUpButton })).toHaveAttribute("href", "/signup");
     expect(screen.getByRole("link", { name: uk.auth.signInButton })).toHaveAttribute("href", "/signin");
-    expect(screen.getAllByRole("link").length).toBeGreaterThan(8);
+    expect(screen.queryByRole("link", { name: uk.screens.member })).not.toBeInTheDocument();
     await screen.findByText(uk.health.ok);
   });
 });
