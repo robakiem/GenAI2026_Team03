@@ -8,8 +8,10 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:migrate": "prisma migrate deploy",
-    "postinstall": "prisma generate",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "db:seed": "tsx src/seed/main.ts",
+    "db:reset": "prisma migrate reset --force && tsx src/seed/main.ts",
+    "postinstall": "prisma generate"
   },
   "dependencies": {
     "@babki/shared": "workspace:*",

@@ -12,18 +12,20 @@ Interface language: Ukrainian. Code, comments, commit messages and developer-fac
 
 ## 2. Commands
 
-Prerequisites: Node.js 24 (`.nvmrc`), pnpm (`corepack enable` if missing). Run everything from the repository root.
+Prerequisites: Node.js 24 (`.nvmrc`), pnpm (`corepack enable` if missing). Optional local settings: copy `.env.example` to `.env` (ports, database file). Run everything from the repository root.
 
 | Command | What it does |
 |---|---|
 | `pnpm install` | installs all workspaces; `postinstall` of `apps/api` runs `prisma generate` |
-| `pnpm dev` | applies migrations, then starts API (http://localhost:3001) and web (http://localhost:5173) in parallel |
+| `pnpm dev` | applies migrations, adds the demo data (`pnpm db:seed`), then starts API (http://localhost:3001) and web (http://localhost:5173) in parallel |
 | `pnpm test` | Vitest in every package (API: Vitest + Supertest) |
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm lint` | ESLint (typescript-eslint type-aware rules, React hooks rules) over the whole repository |
 | `pnpm check` | `typecheck` + `lint` + `test` + `build`: the full deterministic gate |
 | `pnpm build` | production build of the web app |
 | `pnpm db:migrate` | applies pending migrations (`prisma migrate deploy`) to `apps/api/prisma/babki.db` |
+| `pnpm db:seed` | adds the demo trip and the demo account `demo@babki.app` (`apps/api/src/seed/`); skipped if already there |
+| `pnpm db:reset` | wipes the local database, re-applies migrations and the demo data |
 | `pnpm --filter @babki/api <script>` | runs a script in one package (`@babki/api`, `@babki/web`, `@babki/shared`) |
 
 Health check: `GET http://localhost:3001/api/health` (also through the web proxy at http://localhost:5173/api/health).
@@ -52,6 +54,8 @@ apps/
 packages/
   shared/                 Zod schemas, types, error codes, limits and pure calculation functions used by web AND api
 docs/                     technical documentation (see section 4)
+  discovery/              early hypotheses, value proposition, critical analysis (stage 2)
+  progress.md             stage-by-stage history with links to prompts and results
   requirements.md         MVP requirements: user stories, Gherkin acceptance criteria
   requirements-digest.md  entities, life cycles, business rules, assumptions
   adr/                    architecture decisions, one file per ADR
