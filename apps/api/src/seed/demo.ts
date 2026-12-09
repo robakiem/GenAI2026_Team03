@@ -13,7 +13,7 @@ import * as transferService from "../services/transfer.service";
 // Not a secret: a public demo login for local runs, printed in the README.
 const DEMO_PASS = "babki2026";
 export const DEMO_ACCOUNT = { email: "demo@babki.app", password: DEMO_PASS };
-export const DEMO_TRIPS = { open: "Карпати", settled: "Львів, вихідні", coordinatorOwes: "Одеса" };
+export const DEMO_TRIPS = { open: "Карпати", settled: "Львів, вихідні", coordinatorOwes: "Одеса", lakes: "Шацькі озера" };
 
 interface Trip {
   accountId: string;
@@ -131,6 +131,33 @@ async function seedOdesa(ctx: ServiceContext, accountId: string): Promise<void> 
   ]);
 }
 
+// Another open trip like the Carpathians, with a percentage split instead of amounts.
+// Transfers: Назар → Оля 1045, Катя → Оля 245, Тарас → Оля 1045.
+async function seedLakes(ctx: ServiceContext, accountId: string): Promise<void> {
+  const trip = await createTrip(ctx, accountId, DEMO_TRIPS.lakes, ["Назар", "Катя", "Тарас"]);
+  const { Оля: olia, Назар: nazar, Катя: katia, Тарас: taras } = trip.ids;
+  const all = [olia, nazar, katia, taras];
+  await addExpenses(ctx, trip, [
+    { title: "Будиночок біля озера", amountKopecks: 480_000, payerId: olia, split: { mode: "EQUAL", participantIds: all } },
+    { title: "Пальне", amountKopecks: 130_000, payerId: nazar, split: { mode: "EQUAL", participantIds: all } },
+    { title: "Шашлик і продукти", amountKopecks: 210_000, payerId: katia, split: { mode: "EQUAL", participantIds: [olia, nazar, katia] } },
+    {
+      title: "Катамаран",
+      amountKopecks: 60_000,
+      payerId: taras,
+      split: {
+        mode: "PERCENTAGES",
+        shares: [
+          { memberId: olia, percentBp: 4000 },
+          { memberId: nazar, percentBp: 2000 },
+          { memberId: katia, percentBp: 2000 },
+          { memberId: taras, percentBp: 2000 },
+        ],
+      },
+    },
+  ]);
+}
+
 // Adds whatever is missing: the account, then each trip by name. A repeat run changes nothing.
 export async function seedDemo(ctx: ServiceContext): Promise<{ created: string[] }> {
   const created: string[] = [];
@@ -144,6 +171,7 @@ export async function seedDemo(ctx: ServiceContext): Promise<{ created: string[]
     [DEMO_TRIPS.open, seedCarpathians],
     [DEMO_TRIPS.settled, seedLviv],
     [DEMO_TRIPS.coordinatorOwes, seedOdesa],
+    [DEMO_TRIPS.lakes, seedLakes],
   ] as const) {
     if (!existing.has(name)) {
       await seed(ctx, accountId);

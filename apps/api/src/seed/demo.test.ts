@@ -28,9 +28,10 @@ describe("demo seed", () => {
       DEMO_TRIPS.open,
       DEMO_TRIPS.settled,
       DEMO_TRIPS.coordinatorOwes,
+      DEMO_TRIPS.lakes,
     ]);
     const { accountId, ledgers, byName } = await demoLedgers();
-    expect(ledgers).toHaveLength(3);
+    expect(ledgers).toHaveLength(4);
 
     const open = await getSettlement(ctx, { accountId, ledgerId: byName(DEMO_TRIPS.open).id });
     expect(open.transfers.map((t) => t.amountKopecks).sort((a, b) => a - b)).toEqual([36_213, 135_262, 193_262]);
@@ -55,12 +56,15 @@ describe("demo seed", () => {
         ["Дмитро", "Ірина", 110_000],
       ]),
     );
+
+    const lakes = await getSettlement(ctx, { accountId, ledgerId: byName(DEMO_TRIPS.lakes).id });
+    expect(lakes.transfers.map((t) => t.amountKopecks).sort((a, b) => a - b)).toEqual([24_500, 104_500, 104_500]);
   });
 
   it("does nothing on a second run", async () => {
     await seedDemo(ctx);
     expect((await seedDemo(ctx)).created).toEqual([]);
-    expect(await ctx.prisma.ledger.count()).toBe(3);
+    expect(await ctx.prisma.ledger.count()).toBe(4);
   });
 
   it("adds a missing trip to an existing demo account", async () => {
