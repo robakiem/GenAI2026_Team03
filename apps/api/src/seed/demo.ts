@@ -13,7 +13,7 @@ import * as transferService from "../services/transfer.service";
 // Not a secret: a public demo login for local runs, printed in the README.
 const DEMO_PASS = "babki2026";
 export const DEMO_ACCOUNT = { email: "demo@babki.app", password: DEMO_PASS };
-export const DEMO_TRIPS = { open: "Карпати", settled: "Львів, вихідні" };
+export const DEMO_TRIPS = { open: "Карпати", settled: "Львів, вихідні", coordinatorOwes: "Одеса" };
 
 interface Trip {
   accountId: string;
@@ -112,6 +112,25 @@ async function seedLviv(ctx: ServiceContext, accountId: string): Promise<void> {
   await ledgerService.closeLedger(ctx, input);
 }
 
+// Open trip where the Coordinator is the one who owes: Оля → Ірина 2300, Дмитро → Ірина 1100.
+// Ірина's payment details are filled in, so Оля can copy them and pay.
+async function seedOdesa(ctx: ServiceContext, accountId: string): Promise<void> {
+  const trip = await createTrip(ctx, accountId, DEMO_TRIPS.coordinatorOwes, ["Ірина", "Дмитро"]);
+  const { Оля: olia, Ірина: iryna, Дмитро: dmytro } = trip.ids;
+  const all = [olia, iryna, dmytro];
+  await memberService.setPaymentDetails(ctx, {
+    accountId,
+    ledgerId: trip.ledgerId,
+    memberId: iryna,
+    paymentDetails: "5375 4141 0000 1234 (Ірина, ПриватБанк)",
+  });
+  await addExpenses(ctx, trip, [
+    { title: "Квартира біля моря", amountKopecks: 600_000, payerId: iryna, split: { mode: "EQUAL", participantIds: all } },
+    { title: "Морська прогулянка", amountKopecks: 150_000, payerId: dmytro, split: { mode: "EQUAL", participantIds: all } },
+    { title: "Кава й круасани", amountKopecks: 30_000, payerId: olia, split: { mode: "EQUAL", participantIds: all } },
+  ]);
+}
+
 // Adds whatever is missing: the account, then each trip by name. A repeat run changes nothing.
 export async function seedDemo(ctx: ServiceContext): Promise<{ created: string[] }> {
   const created: string[] = [];
@@ -124,6 +143,7 @@ export async function seedDemo(ctx: ServiceContext): Promise<{ created: string[]
   for (const [name, seed] of [
     [DEMO_TRIPS.open, seedCarpathians],
     [DEMO_TRIPS.settled, seedLviv],
+    [DEMO_TRIPS.coordinatorOwes, seedOdesa],
   ] as const) {
     if (!existing.has(name)) {
       await seed(ctx, accountId);
