@@ -5,39 +5,49 @@ import * as authService from "../services/auth.service";
 import * as expenseService from "../services/expense.service";
 import * as ledgerService from "../services/ledger.service";
 import * as memberService from "../services/member.service";
+import { getSettlement } from "../services/settlement.service";
+import * as transferService from "../services/transfer.service";
 
-// Demo data for a fresh local database, so the app is not empty after the first `pnpm dev`.
+// Demo data for a local database, so the app is not empty after the first `pnpm dev`.
 // Written through the services, so it obeys the same rules as data entered in the UI.
 // Not a secret: a public demo login for local runs, printed in the README.
 const DEMO_PASS = "babki2026";
 export const DEMO_ACCOUNT = { email: "demo@babki.app", password: DEMO_PASS };
+export const DEMO_TRIPS = { open: "Карпати", settled: "Львів, вихідні" };
 
-export async function seedDemo(ctx: ServiceContext): Promise<{ created: boolean }> {
-  const existing = await findAccountByEmail(ctx.prisma, DEMO_ACCOUNT.email);
-  if (existing) return { created: false };
+interface Trip {
+  accountId: string;
+  ledgerId: string;
+  ids: Record<string, string>;
+}
 
-  const { account } = await authService.signUp(ctx, DEMO_ACCOUNT);
-  const accountId = account.id;
-  const { ledger, members } = await ledgerService.createLedger(ctx, {
-    accountId,
-    name: "Карпати",
-    coordinatorName: "Оля",
-  });
-  const ledgerId = ledger.id;
-  const olia = members[0].id;
-  const add = async (name: string) => (await memberService.addMember(ctx, { accountId, ledgerId, name })).member.id;
-  const max = await add("Макс");
-  const iryna = await add("Ірина");
-  const andrii = await add("Андрій");
+async function createTrip(ctx: ServiceContext, accountId: string, name: string, friends: string[]): Promise<Trip> {
+  const { ledger, members } = await ledgerService.createLedger(ctx, { accountId, name, coordinatorName: "Оля" });
+  const ids: Record<string, string> = { Оля: members[0].id };
+  for (const friend of friends) {
+    ids[friend] = (await memberService.addMember(ctx, { accountId, ledgerId: ledger.id, name: friend })).member.id;
+  }
   await memberService.setPaymentDetails(ctx, {
     accountId,
-    ledgerId,
-    memberId: olia,
+    ledgerId: ledger.id,
+    memberId: ids["Оля"],
     paymentDetails: "4441 1111 2222 3333 (Оля, monobank)",
   });
+  return { accountId, ledgerId: ledger.id, ids };
+}
 
+async function addExpenses(ctx: ServiceContext, trip: Trip, expenses: CreateExpenseBody[]): Promise<void> {
+  for (const body of expenses) {
+    await expenseService.addExpense(ctx, { accountId: trip.accountId, ledgerId: trip.ledgerId, body });
+  }
+}
+
+// Open trip: four friends, four expenses, nothing paid yet. The reference example of requirements 4.2.
+async function seedCarpathians(ctx: ServiceContext, accountId: string): Promise<void> {
+  const trip = await createTrip(ctx, accountId, DEMO_TRIPS.open, ["Макс", "Ірина", "Андрій"]);
+  const { Оля: olia, Макс: max, Ірина: iryna, Андрій: andrii } = trip.ids;
   const all = [olia, max, iryna, andrii];
-  const expenses: CreateExpenseBody[] = [
+  await addExpenses(ctx, trip, [
     { title: "Оренда будиночка", amountKopecks: 600_000, payerId: olia, split: { mode: "EQUAL", participantIds: all } },
     { title: "Продукти", amountKopecks: 185_050, payerId: max, split: { mode: "EQUAL", participantIds: all } },
     { title: "Таксі", amountKopecks: 42_000, payerId: iryna, split: { mode: "EQUAL", participantIds: [olia, iryna, andrii] } },
@@ -55,9 +65,70 @@ export async function seedDemo(ctx: ServiceContext): Promise<{ created: boolean 
         ],
       },
     },
-  ];
-  for (const body of expenses) {
-    await expenseService.addExpense(ctx, { accountId, ledgerId, body });
+  ]);
+}
+
+// Finished trip: every transfer goes to Оля, is reported and confirmed, and the trip is closed,
+// so the app also shows the "fully settled" end state. Transfers: Макс → Оля 1200, Софія → Оля 2100.
+async function seedLviv(ctx: ServiceContext, accountId: string): Promise<void> {
+  const trip = await createTrip(ctx, accountId, DEMO_TRIPS.settled, ["Макс", "Софія"]);
+  const { Оля: olia, Макс: max, Софія: sofia } = trip.ids;
+  await addExpenses(ctx, trip, [
+    { title: "Готель", amountKopecks: 450_000, payerId: olia, split: { mode: "EQUAL", participantIds: [olia, max, sofia] } },
+    {
+      title: "Вечеря на Ринку",
+      amountKopecks: 120_000,
+      payerId: olia,
+      split: {
+        mode: "PERCENTAGES",
+        shares: [
+          { memberId: olia, percentBp: 5000 },
+          { memberId: max, percentBp: 2500 },
+          { memberId: sofia, percentBp: 2500 },
+        ],
+      },
+    },
+    {
+      title: "Квитки на потяг",
+      amountKopecks: 90_000,
+      payerId: max,
+      split: {
+        mode: "AMOUNTS",
+        shares: [
+          { memberId: olia, amountKopecks: 30_000 },
+          { memberId: max, amountKopecks: 30_000 },
+          { memberId: sofia, amountKopecks: 30_000 },
+        ],
+      },
+    },
+  ]);
+  const input = { accountId, ledgerId: trip.ledgerId };
+  const { transfers } = await getSettlement(ctx, input);
+  for (const { fromMemberId, toMemberId, amountKopecks } of transfers) {
+    const ref = { fromMemberId, toMemberId, amountKopecks };
+    await transferService.reportPaidByCoordinator(ctx, { ...input, ref });
+    await transferService.confirmByCoordinator(ctx, { ...input, ref });
   }
-  return { created: true };
+  await ledgerService.closeLedger(ctx, input);
+}
+
+// Adds whatever is missing: the account, then each trip by name. A repeat run changes nothing.
+export async function seedDemo(ctx: ServiceContext): Promise<{ created: string[] }> {
+  const created: string[] = [];
+  let accountId = (await findAccountByEmail(ctx.prisma, DEMO_ACCOUNT.email))?.id;
+  if (!accountId) {
+    accountId = (await authService.signUp(ctx, DEMO_ACCOUNT)).account.id;
+    created.push(DEMO_ACCOUNT.email);
+  }
+  const existing = new Set((await ledgerService.listLedgers(ctx, accountId)).ledgers.map((l) => l.name));
+  for (const [name, seed] of [
+    [DEMO_TRIPS.open, seedCarpathians],
+    [DEMO_TRIPS.settled, seedLviv],
+  ] as const) {
+    if (!existing.has(name)) {
+      await seed(ctx, accountId);
+      created.push(name);
+    }
+  }
+  return { created };
 }
