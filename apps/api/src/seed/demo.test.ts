@@ -4,7 +4,7 @@ import * as authService from "../services/auth.service";
 import * as ledgerService from "../services/ledger.service";
 import { getSettlement } from "../services/settlement.service";
 import { createTestDb, type TestDb } from "../test/db";
-import { DEMO_ACCOUNT, seedDemo } from "./demo";
+import { DEMO_ACCOUNT, DEMO_TRIPS, seedDemo } from "./demo";
 
 describe("demo seed", () => {
   let db: TestDb;
@@ -15,18 +15,43 @@ describe("demo seed", () => {
   });
   afterEach(() => db.cleanup());
 
-  it("creates a demo account with the Carpathians trip, and the account can sign in", async () => {
-    expect(await seedDemo(ctx)).toEqual({ created: true });
+  async function demoLedgers() {
     const { account } = await authService.signIn(ctx, DEMO_ACCOUNT);
     const { ledgers } = await ledgerService.listLedgers(ctx, account.id);
-    expect(ledgers).toHaveLength(1);
-    const settlement = await getSettlement(ctx, { accountId: account.id, ledgerId: ledgers[0].id });
-    expect(settlement.transfers.map((t) => t.amountKopecks).sort((a, b) => a - b)).toEqual([36_213, 135_262, 193_262]);
+    const byName = (name: string) => ledgers.find((l) => l.name === name)!;
+    return { accountId: account.id, ledgers, byName };
+  }
+
+  it("creates a demo account that can sign in, with an open and a settled trip", async () => {
+    expect((await seedDemo(ctx)).created).toEqual([DEMO_ACCOUNT.email, DEMO_TRIPS.open, DEMO_TRIPS.settled]);
+    const { accountId, ledgers, byName } = await demoLedgers();
+    expect(ledgers).toHaveLength(2);
+
+    const open = await getSettlement(ctx, { accountId, ledgerId: byName(DEMO_TRIPS.open).id });
+    expect(open.transfers.map((t) => t.amountKopecks).sort((a, b) => a - b)).toEqual([36_213, 135_262, 193_262]);
+    expect(open.transfers.every((t) => t.state === "OPEN")).toBe(true);
+
+    expect(byName(DEMO_TRIPS.settled).state).toBe("CLOSED");
+    const settled = await getSettlement(ctx, { accountId, ledgerId: byName(DEMO_TRIPS.settled).id });
+    expect(settled.fullySettled).toBe(true);
+    expect(settled.transfers.map((t) => [t.amountKopecks, t.state])).toEqual(
+      expect.arrayContaining([
+        [120_000, "CONFIRMED"],
+        [210_000, "CONFIRMED"],
+      ]),
+    );
   });
 
   it("does nothing on a second run", async () => {
     await seedDemo(ctx);
-    expect(await seedDemo(ctx)).toEqual({ created: false });
-    expect(await ctx.prisma.ledger.count()).toBe(1);
+    expect((await seedDemo(ctx)).created).toEqual([]);
+    expect(await ctx.prisma.ledger.count()).toBe(2);
+  });
+
+  it("adds a missing trip to an existing demo account", async () => {
+    await seedDemo(ctx);
+    const { byName } = await demoLedgers();
+    await ctx.prisma.ledger.delete({ where: { id: byName(DEMO_TRIPS.settled).id } });
+    expect((await seedDemo(ctx)).created).toEqual([DEMO_TRIPS.settled]);
   });
 });
